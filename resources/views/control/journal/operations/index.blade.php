@@ -17,6 +17,17 @@
     </section>
 
     <section class="data-card">
+        <div class="data-card-header">
+            <div><h2>{{ __('journal_archive.metrics_title') }}</h2><p>{{ __('journal_archive.metrics_help') }}</p></div>
+        </div>
+        <div class="journal-readiness-list">
+            @foreach ($researchMetrics as $metric => $value)
+                <article><strong>{{ number_format($value) }}</strong><p>{{ __('journal_archive.metrics.'.$metric) }}</p></article>
+            @endforeach
+        </div>
+    </section>
+
+    <section class="data-card">
         <div class="data-card-header"><div><h2>{{ __('journal.launch_checklist') }}</h2><p>{{ __('journal.launch_checklist_help') }}</p></div></div>
         <div class="journal-readiness-list">@foreach($checks as $key => $check)<article class="{{ $check['passed'] ? 'passed' : 'failed' }}"><strong>{{ $check['passed'] ? '✓' : '!' }} {{ __('journal.readiness.'.$key) }}</strong><p>{{ $check['detail'] }}</p></article>@endforeach</div>
     </section>

@@ -36,11 +36,29 @@ final class JournalOperationsController extends Controller
             'under_review' => JournalArticle::query()->where('journal_id', $journal->id)->where('status', 'under_review')->count(),
         ];
 
+        $research = $journal->articles()->published()
+            ->where('status', 'published')
+            ->where('type', 'peer_reviewed_research')
+            ->whereNull('correction_of_id');
+        $counts = (clone $research)
+            ->selectRaw('COUNT(*) as papers, COUNT(DISTINCT journal_issue_id) as issues, COUNT(crossref_deposited_at) as deposits')
+            ->first();
+        $researchMetrics = [
+            'papers' => (int) $counts->papers,
+            'issues' => (int) $counts->issues,
+            'english' => $research->whereHas('translations', fn ($query) => $query
+                ->where('locale', 'en')
+                ->whereRaw("TRIM(title) <> ''")
+                ->whereRaw("TRIM(abstract) <> ''"))->count(),
+            'deposits' => (int) $counts->deposits,
+        ];
+
         return view('control.journal.operations.index', [
             'journal' => $journal,
             'checks' => $readiness->checks($journal),
             'outboxCounts' => $outboxCounts,
             'publicationMetrics' => $publicationMetrics,
+            'researchMetrics' => $researchMetrics,
         ]);
     }
 

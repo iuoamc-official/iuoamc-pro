@@ -7,6 +7,8 @@ namespace App\Services;
 use App\Models\JournalArticle;
 use App\Models\JournalArticleVersion;
 use App\Models\JournalEditorialDecision;
+use App\Models\JournalReview;
+use App\Models\JournalSubmission;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -47,7 +49,7 @@ final class JournalWorkflow
             }
 
             $this->authorize($actor, $action);
-            $this->assertPublicationRequirements($article, $action);
+            $this->assertPublicationRequirements($article, $action, $actor);
 
             $oldStatus = $article->status;
             $changes = [
@@ -148,7 +150,7 @@ final class JournalWorkflow
         abort_unless($actor->canDo($permission), 403);
     }
 
-    private function assertPublicationRequirements(JournalArticle $article, string $action): void
+    private function assertPublicationRequirements(JournalArticle $article, string $action, User $actor): void
     {
         if ($article->type === 'peer_reviewed_research' && $action === 'publish_professional') {
             throw ValidationException::withMessages(['action' => trans('journal.errors.research_workflow_required')]);
@@ -162,8 +164,7 @@ final class JournalWorkflow
 
         if ($action === 'accept' && $article->type === 'peer_reviewed_research') {
             $minimumReviews = max(1, (int) ($article->journal->settings['minimum_peer_reviews'] ?? 2));
-            $completedReviews = $article->reviews()->where('status', 'submitted')->count();
-            if ($article->status !== 'under_review' || $completedReviews < $minimumReviews) {
+            if ($article->status !== 'under_review' || $this->independentReviewCount($article, $actor) < $minimumReviews) {
                 throw ValidationException::withMessages([
                     'action' => trans('journal.errors.research_review_required', ['count' => $minimumReviews]),
                 ]);
@@ -184,6 +185,60 @@ final class JournalWorkflow
         ) {
             throw ValidationException::withMessages(['action' => trans('journal.errors.publication_incomplete')]);
         }
+    }
+
+    private function independentReviewCount(JournalArticle $article, User $actor): int
+    {
+        $submission = JournalSubmission::query()
+            ->where('converted_article_id', $article->id)
+            ->with(['accountLink', 'contributors:id,journal_submission_id,email'])
+            ->first(['id', 'author_email']);
+
+        // Author emails are encrypted. Compare the model values, including the original submission.
+        $normalize = static fn (?string $email): string => mb_strtolower(trim((string) $email));
+        $authorEmails = $article->authors->pluck('email')
+            ->concat($submission?->contributors->pluck('email') ?? [])
+            ->push($submission?->author_email)
+            ->map($normalize)->filter()->flip();
+        $authorId = (int) $submission?->accountLink?->user_id;
+        $editorEmail = $normalize($actor->email);
+        if ($actor->id === $authorId || $authorEmails->has($editorEmail)) {
+            throw ValidationException::withMessages(['action' => trans('journal.errors.transition')]);
+        }
+
+        $latestRevision = $submission?->revisions()->first(['received_at'])?->received_at;
+        $reports = $article->reviews()
+            ->with('reviewer:id,email,status')
+            ->orderByDesc('round')->lockForUpdate()
+            ->get(['id', 'reviewer_id', 'status', 'round', 'recommendation', 'submitted_at', 'responded_at',
+                'conflict_status', 'conflict_declared_at', 'independence_confirmed_at']);
+
+        // An earlier round cannot replace a more recent incomplete report or erase a declared conflict.
+        $eligible = [];
+        foreach ($reports->groupBy('reviewer_id') as $history) {
+            $report = $history->first();
+            $email = $normalize($report->reviewer?->email);
+            if ($email === '' || $email === $editorEmail || $authorEmails->has($email)
+                || (int) $report->reviewer_id === $actor->id || (int) $report->reviewer_id === $authorId
+                || $report->reviewer?->status !== 'active'
+                || $history->contains(static fn (JournalReview $entry): bool => $entry->conflict_declared_at !== null
+                    || $entry->conflict_status === 'declared' || $entry->status === 'conflict_declared')) {
+                continue;
+            }
+
+            if ($report->status !== 'submitted' || $report->conflict_status !== 'none'
+                || ! $report->submitted_at || ! $report->responded_at || ! $report->independence_confirmed_at
+                || $report->submitted_at->isFuture() || $report->responded_at->gt($report->submitted_at)
+                || $report->independence_confirmed_at->gt($report->submitted_at)
+                || ($latestRevision && $report->submitted_at->lt($latestRevision))
+                || ! in_array($report->recommendation, ['accept', 'minor_revision', 'major_revision', 'reject'], true)) {
+                continue;
+            }
+
+            $eligible[$email] = true;
+        }
+
+        return count($eligible);
     }
 
     private function snapshot(JournalArticle $article): string

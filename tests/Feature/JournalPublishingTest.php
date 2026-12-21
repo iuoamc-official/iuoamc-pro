@@ -4,34 +4,37 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Mail\JournalWorkflowMail;
+use App\Models\ContentArticle;
+use App\Models\ContentSection;
 use App\Models\Journal;
 use App\Models\JournalArticle;
 use App\Models\JournalAuthor;
-use App\Models\JournalIssue;
 use App\Models\JournalEditorialMember;
+use App\Models\JournalIssue;
 use App\Models\JournalNotificationOutbox;
 use App\Models\JournalReview;
+use App\Models\JournalSection;
 use App\Models\JournalSubmission;
 use App\Models\JournalSubmissionRevision;
-use App\Models\ContentArticle;
 use App\Models\Role;
 use App\Models\User;
-use App\Services\JournalWorkflow;
-use App\Services\JournalNotificationService;
-use App\Services\JournalCrossrefClient;
-use App\Services\PublicAiKnowledge;
 use App\Services\ArticleBodyFormatter;
-use App\Mail\JournalWorkflowMail;
-use Illuminate\Support\Facades\File;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
+use App\Services\JournalCrossrefClient;
+use App\Services\JournalNotificationService;
+use App\Services\JournalWorkflow;
+use App\Services\PublicAiKnowledge;
 use Illuminate\Http\Client\Request as HttpRequest;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 final class JournalPublishingTest extends TestCase
@@ -98,8 +101,8 @@ final class JournalPublishingTest extends TestCase
     public function test_public_catalog_filters_articles_by_managed_section(): void
     {
         $this->enablePublicLaunch();
-        $sensory = \App\Models\JournalSection::query()->where('slug', 'sensory-science')->firstOrFail();
-        $hospitality = \App\Models\JournalSection::query()->where('slug', 'hospitality-management')->firstOrFail();
+        $sensory = JournalSection::query()->where('slug', 'sensory-science')->firstOrFail();
+        $hospitality = JournalSection::query()->where('slug', 'hospitality-management')->firstOrFail();
         $included = $this->createArticle('professional_article', 'published', 'Sensory section article');
         $excluded = $this->createArticle('professional_article', 'published', 'Hospitality section article');
         $included->sections()->attach($sensory);
@@ -113,7 +116,7 @@ final class JournalPublishingTest extends TestCase
     {
         Storage::fake('public');
         Storage::disk('public')->put('editorial/articles/unsupported.webp', 'invalid-image-data');
-        $section = \App\Models\ContentSection::query()->where('slug', 'culinary-knowledge')->firstOrFail();
+        $section = ContentSection::query()->where('slug', 'culinary-knowledge')->firstOrFail();
         ContentArticle::query()->create([
             'record_uuid' => (string) Str::uuid(), 'content_section_id' => $section->id, 'slug' => 'public-culinary-story',
             'title' => ['ar' => 'قصة طهوية عامة', 'en' => 'Public culinary story', 'fr' => 'Récit culinaire public'],
@@ -147,7 +150,7 @@ final class JournalPublishingTest extends TestCase
 
     public function test_general_article_pdf_streams_large_html_in_safe_chunks(): void
     {
-        $section = \App\Models\ContentSection::query()->where('slug', 'culinary-knowledge')->firstOrFail();
+        $section = ContentSection::query()->where('slug', 'culinary-knowledge')->firstOrFail();
         $paragraph = str_repeat('Evidence based culinary analysis ', 80);
         $body = implode("\n\n", array_fill(0, 500, $paragraph));
         $article = ContentArticle::query()->create([
@@ -182,8 +185,8 @@ final class JournalPublishingTest extends TestCase
 
     public function test_public_article_section_filters_by_the_explicit_section_relationship(): void
     {
-        $includedSection = \App\Models\ContentSection::query()->where('slug', 'recipes-techniques')->firstOrFail();
-        $excludedSection = \App\Models\ContentSection::query()->where('slug', 'news')->firstOrFail();
+        $includedSection = ContentSection::query()->where('slug', 'recipes-techniques')->firstOrFail();
+        $excludedSection = ContentSection::query()->where('slug', 'news')->firstOrFail();
         foreach ([
             [$includedSection, 'section-included-article', 'Included recipe article'],
             [$excludedSection, 'section-excluded-article', 'Excluded news article'],
@@ -219,7 +222,7 @@ final class JournalPublishingTest extends TestCase
         $this->assertDatabaseHas('content_sections', ['slug' => 'culinary-heritage', 'status' => 'active']);
         $this->assertDatabaseHas('content_sections', ['slug' => 'training-career', 'status' => 'active']);
         $this->assertDatabaseHas('content_sections', ['slug' => 'health-nutrition', 'status' => 'active']);
-        $this->assertSame(12, \App\Models\ContentSection::query()->active()->count());
+        $this->assertSame(12, ContentSection::query()->active()->count());
     }
 
     public function test_six_legacy_articles_are_imported_as_multilingual_private_drafts_with_provenance(): void
@@ -390,7 +393,7 @@ final class JournalPublishingTest extends TestCase
 
     public function test_public_ai_knowledge_understands_general_article_sections(): void
     {
-        $section = \App\Models\ContentSection::query()->where('slug', 'recipes-techniques')->firstOrFail();
+        $section = ContentSection::query()->where('slug', 'recipes-techniques')->firstOrFail();
         $result = app(PublicAiKnowledge::class)->forQuestion(
             'en',
             'Explain this editorial section',
@@ -537,19 +540,8 @@ final class JournalPublishingTest extends TestCase
         $this->installIntegrityKeys();
         $article = $this->createArticle('peer_reviewed_research', 'under_review', 'Independently reviewed research');
         $editor = $this->superAdmin();
-        foreach (range(1, 2) as $round) {
-            $reviewer = User::factory()->create(['status' => 'active', 'must_change_password' => false]);
-            JournalReview::query()->create([
-                'journal_article_id' => $article->id,
-                'reviewer_id' => $reviewer->id,
-                'round' => $round,
-                'status' => 'submitted',
-                'recommendation' => 'accept',
-                'author_comments' => 'Independent review completed.',
-                'submitted_at' => now(),
-                'assigned_by' => $editor->id,
-            ]);
-        }
+        $this->completedReview($article, $editor);
+        $this->completedReview($article, $editor, overrides: ['round' => 2]);
 
         $accepted = app(JournalWorkflow::class)->transition($editor, $article->id, $article->lock_version, 'accept');
 
@@ -560,6 +552,100 @@ final class JournalPublishingTest extends TestCase
             'decision' => 'accepted',
             'issued_by' => $editor->id,
         ]);
+    }
+
+    public static function invalidReviewPairs(): iterable
+    {
+        yield 'same person across two rounds' => ['duplicate'];
+        yield 'deciding editor as reviewer' => ['editor'];
+        yield 'author as reviewer' => ['author'];
+        yield 'author as deciding editor' => ['self-acceptance'];
+        yield 'no confirmation of independence' => ['missing-confirmation'];
+        yield 'no invitation response' => ['missing-response'];
+        yield 'no submission time' => ['missing-submission'];
+        yield 'pending review' => ['pending'];
+        yield 'conflict on completed report' => ['conflict'];
+        yield 'later conflict supersedes earlier report' => ['later-conflict'];
+        yield 'later open review supersedes earlier report' => ['later-invitation'];
+        yield 'no recommendation' => ['no-recommendation'];
+        yield 'future report' => ['future'];
+    }
+
+    #[DataProvider('invalidReviewPairs')]
+    public function test_research_acceptance_requires_independent_reviewers_and_editor(string $case): void
+    {
+        $this->freezeTime();
+        $this->installIntegrityKeys();
+        $article = $this->createArticle('peer_reviewed_research', 'under_review', 'Confidential assessment');
+        $editor = $this->superAdmin();
+        $first = $this->completedReview($article, $editor);
+        $reviewer = match ($case) {
+            'duplicate' => $first->reviewer,
+            'editor' => $editor,
+            default => User::factory()->create(['status' => 'active']),
+        };
+        if (in_array($case, ['author', 'self-acceptance'], true)) {
+            $address = $case === 'author' ? $reviewer->email : $editor->email;
+            $article->authors->first()->update(['email' => ' '.strtoupper($address).' ']);
+        }
+        $invalidFields = match ($case) {
+            'duplicate' => ['round' => 2],
+            'missing-confirmation' => ['independence_confirmed_at' => null],
+            'missing-response' => ['responded_at' => null],
+            'missing-submission' => ['submitted_at' => null],
+            'pending' => ['status' => 'in_progress'],
+            'conflict' => ['conflict_status' => 'declared'],
+            'no-recommendation' => ['recommendation' => null],
+            'future' => ['submitted_at' => now()->addDay()],
+            default => [],
+        };
+        $this->completedReview($article, $editor, $reviewer, $invalidFields);
+        if (in_array($case, ['later-conflict', 'later-invitation'], true)) {
+            $article->reviews()->create([
+                'reviewer_id' => $reviewer->id,
+                'round' => 2,
+                'status' => $case === 'later-conflict' ? 'conflict_declared' : 'invited',
+                'assigned_by' => $editor->id,
+            ]);
+        }
+
+        try {
+            app(JournalWorkflow::class)->transition($editor, $article->id, $article->lock_version, 'accept');
+            $this->fail('Acceptance must not be recorded without independent assessment.');
+        } catch (ValidationException $error) {
+            $message = $case === 'self-acceptance'
+                ? trans('journal.errors.transition')
+                : trans('journal.errors.research_review_required', ['count' => 2]);
+            $this->assertSame(['action' => [$message]], $error->errors());
+        }
+        $this->assertSame('under_review', $article->fresh()->status);
+        $this->assertDatabaseMissing('journal_editorial_decisions', ['journal_article_id' => $article->id, 'decision' => 'accepted']);
+        $this->assertDatabaseMissing('journal_notification_outbox', ['event' => 'article_accepted']);
+    }
+
+    public function test_linked_author_cannot_accept_their_own_submission_after_changing_email(): void
+    {
+        $this->installIntegrityKeys();
+        $this->enablePublicLaunch();
+        Storage::fake('local');
+        $author = $this->superAdmin();
+        $author->update(['email' => 'author@example.test']);
+        $this->actingAs($author)->post('/en/journal/submit', $this->validSubmissionPayload())->assertRedirect();
+        $submission = JournalSubmission::query()->firstOrFail();
+        $this->assertSame($author->id, $submission->accountLink->user_id);
+        $author->update(['email' => 'changed@example.test']);
+        $editor = $this->superAdmin();
+        $this->actingAs($editor)->post('/en/control/journal/submissions/'.$submission->id.'/convert')->assertRedirect();
+        $article = $submission->fresh()->convertedArticle;
+        foreach (['submit', 'screen', 'send_review'] as $action) {
+            $article = app(JournalWorkflow::class)->transition($editor, $article->id, $article->lock_version, $action);
+        }
+        $this->completedReview($article, $editor);
+        $this->completedReview($article, $editor);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage(trans('journal.errors.transition'));
+        app(JournalWorkflow::class)->transition($author, $article->id, $article->lock_version, 'accept');
     }
 
     public function test_reviewer_cannot_open_an_unassigned_editorial_record(): void
@@ -929,7 +1015,6 @@ final class JournalPublishingTest extends TestCase
         $this->assertDatabaseHas('journal_notification_outbox', ['event' => 'article_rejected', 'status' => 'pending']);
     }
 
-
     public function test_editor_can_verify_wicp_registration_and_final_pdf_before_publication(): void
     {
         Storage::fake('local');
@@ -988,7 +1073,6 @@ final class JournalPublishingTest extends TestCase
             ->assertSee($article->pdf_sha256)
             ->assertSee($article->version_of_record_hash);
     }
-
 
     public function test_new_article_receives_an_editable_wicp_test_placeholder(): void
     {
@@ -1061,7 +1145,7 @@ final class JournalPublishingTest extends TestCase
     {
         $this->enablePublicLaunch();
         $article = $this->createArticle('peer_reviewed_research', 'published', 'Filtered Culinary Research');
-        $section = \App\Models\JournalSection::query()->where('slug', 'sensory-science')->firstOrFail();
+        $section = JournalSection::query()->where('slug', 'sensory-science')->firstOrFail();
         $article->sections()->attach($section);
 
         $this->get('/journal/oai?verb=ListRecords&metadataPrefix=oai_dc&set=sensory-science&from='.now()->subDay()->toDateString())
@@ -1141,6 +1225,41 @@ final class JournalPublishingTest extends TestCase
         Storage::disk('local')->assertExists($revision->response_letter_path);
         $this->assertDatabaseHas('journal_notification_outbox', ['event' => 'revision_received', 'status' => 'pending']);
         $this->assertDatabaseHas('audit_logs', ['event' => 'journal.submission.revision_received']);
+    }
+
+    public function test_reports_on_a_previous_manuscript_cannot_authorise_acceptance_of_a_revision(): void
+    {
+        $this->freezeTime();
+        $this->installIntegrityKeys();
+        $this->enablePublicLaunch();
+        Storage::fake('local');
+        $this->post('/en/journal/submit', $this->validSubmissionPayload())->assertRedirect();
+        $receipt = session('journal_submission_receipt');
+        $submission = JournalSubmission::query()->firstOrFail();
+        $editor = $this->superAdmin();
+        $this->actingAs($editor)->post('/en/control/journal/submissions/'.$submission->id.'/convert')->assertRedirect();
+        $article = $submission->fresh()->convertedArticle;
+        $workflow = app(JournalWorkflow::class);
+        foreach (['submit', 'screen', 'send_review'] as $action) {
+            $article = $workflow->transition($editor, $article->id, $article->lock_version, $action);
+        }
+        $this->completedReview($article, $editor);
+        $this->completedReview($article, $editor);
+        $article = $workflow->transition($editor, $article->id, $article->lock_version, 'request_revision');
+        $this->travel(1)->day();
+        $this->post('/en/journal/track-submission/revisions', [
+            'submission_code' => $receipt['code'],
+            'tracking_token' => $receipt['token'],
+            'manuscript' => UploadedFile::fake()->create('revision.pdf', 120, 'application/pdf'),
+            'response_letter' => UploadedFile::fake()->create('response.pdf', 30, 'application/pdf'),
+            'author_note' => 'The manuscript has been revised.',
+        ])->assertRedirect('/en/journal/track-submission');
+        $this->assertDatabaseCount('journal_submission_revisions', 1);
+        $article = $workflow->transition($editor, $article->id, $article->lock_version, 'resubmit');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage(trans('journal.errors.research_review_required', ['count' => 2]));
+        $workflow->transition($editor, $article->id, $article->lock_version, 'accept');
     }
 
     public function test_linked_author_can_upload_a_revision_without_reentering_the_tracking_token(): void
@@ -1384,7 +1503,72 @@ final class JournalPublishingTest extends TestCase
         );
     }
 
-    private function createArticle(string $type, string $status, string $englishTitle): JournalArticle
+    private function completedReview(JournalArticle $article, User $editor, ?User $reviewer = null, array $overrides = []): JournalReview
+    {
+        $reviewer ??= User::factory()->create(['status' => 'active', 'must_change_password' => false]);
+
+        return $article->reviews()->create(array_merge([
+            'reviewer_id' => $reviewer->id,
+            'round' => 1,
+            'status' => 'submitted',
+            'recommendation' => 'accept',
+            'author_comments' => 'Independent review completed.',
+            'conflict_status' => 'none',
+            'responded_at' => now()->subDay(),
+            'independence_confirmed_at' => now()->subDay(),
+            'submitted_at' => now(),
+            'assigned_by' => $editor->id,
+        ], $overrides));
+    }
+
+    public function test_journal_guide_follows_the_fee_policy_and_language_across_the_archive(): void
+    {
+        $this->enablePublicLaunch();
+        $journal = Journal::query()->firstOrFail();
+        $journal->update(['settings' => array_merge($journal->settings, [
+            'fee_policy' => 'no_fees', 'minimum_peer_reviews' => 3, 'publication_frequency' => 'continuous',
+        ])]);
+        $article = $this->createArticle('professional_article', 'published', 'Professional practice');
+        foreach (['ar', 'en', 'fr'] as $locale) {
+            foreach (['', '/issues', '/issues/'.$article->issue->slug, '/submit'] as $path) {
+                $response = $this->get('/'.$locale.'/journal'.$path)
+                    ->assertOk()
+                    ->assertSeeText(trans('journal_archive.guide', [], $locale))
+                    ->assertSeeText(trans('journal_archive.payment', [], $locale))
+                    ->assertSeeText(trans('journal_archive.screening', ['count' => 3], $locale))
+                    ->assertSee('/'.$locale.'/journal/policies')
+                    ->assertDontSee('journal_archive.');
+                if ($path === '/submit') {
+                    $response->assertSee('value="'.$locale.'" selected', false);
+                }
+            }
+        }
+
+        $journal->update(['settings' => array_merge($journal->settings, ['fee_policy' => 'fees_apply'])]);
+        $this->get('/en/journal/submit')->assertOk()
+            ->assertDontSeeText(trans('journal_archive.payment', [], 'en'))
+            ->assertSeeText(trans('journal.fee_policies.fees_apply', [], 'en'));
+    }
+
+    public function test_research_dashboard_excludes_unpublished_retracted_and_professional_content(): void
+    {
+        $research = $this->createArticle('peer_reviewed_research', 'published', 'Published research');
+        $research->update(['crossref_deposited_at' => now()]);
+        $this->createArticle('professional_article', 'published', 'A professional article');
+        $this->createArticle('peer_reviewed_research', 'draft', 'Draft research');
+        $this->createArticle('peer_reviewed_research', 'published', 'Withdrawn research')
+            ->update(['status' => 'retracted', 'retracted_at' => now()]);
+        $this->createArticle('peer_reviewed_research', 'published', 'Hidden issue', 'draft');
+        $this->createArticle('peer_reviewed_research', 'published', '   ');
+
+        $this->actingAs($this->superAdmin())->get('/en/control/journal/operations')
+            ->assertOk()
+            ->assertViewHas('researchMetrics', ['papers' => 2, 'issues' => 2, 'english' => 1, 'deposits' => 1])
+            ->assertSeeText(trans('journal_archive.metrics_title', [], 'en'))
+            ->assertDontSee('journal_archive.');
+    }
+
+    private function createArticle(string $type, string $status, string $englishTitle, string $issueStatus = 'published'): JournalArticle
     {
         $journal = Journal::query()->firstOrFail();
         $user = User::factory()->create(['status' => 'active', 'must_change_password' => false]);
@@ -1395,13 +1579,13 @@ final class JournalPublishingTest extends TestCase
             'slug' => 'test-issue-'.Str::lower(Str::random(8)),
             'title' => ['ar' => 'عدد اختباري', 'en' => 'Test issue', 'fr' => 'Numéro test'],
             'description' => ['ar' => '', 'en' => '', 'fr' => ''],
-            'status' => 'published',
-            'published_at' => now(),
+            'status' => $issueStatus,
+            'published_at' => $issueStatus === 'published' ? now() : null,
             'created_by' => $user->id,
             'updated_by' => $user->id,
         ]);
         $recordUuid = (string) Str::uuid();
-        $pdfContents = "%PDF-1.4\\nIUOAMC controlled publication";
+        $pdfContents = '%PDF-1.4\\nIUOAMC controlled publication';
         $pdfHash = hash('sha256', $pdfContents);
         $pdfPath = 'journal/publication-pdfs/'.$recordUuid.'/'.$pdfHash.'.pdf';
         Storage::disk('local')->put($pdfPath, $pdfContents);

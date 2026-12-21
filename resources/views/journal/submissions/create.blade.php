@@ -5,6 +5,7 @@
 @push('metadata')<meta name="robots" content="noindex,nofollow,noarchive">@endpush
 @section('content')
 <section class="journal-page-head"><div class="public-container"><span>MCIJ · {{ __('journal.kickers.submission') }}</span><h1>{{ __('journal.submit_manuscript') }}</h1><p>{{ __('journal.submission_intro') }}</p></div></section>
+@include('journal._publication-info')
 <div class="public-container journal-submission-shell">
     <aside><strong>{{ __('journal.submission_security') }}</strong><p>{{ __('journal.submission_security_text') }}</p><ul><li>{{ __('journal.submission_check_file') }}</li><li>{{ __('journal.submission_check_metadata') }}</li><li>{{ __('journal.submission_check_declarations') }}</li></ul><a href="{{ route('journal.public.author-guidelines',['locale'=>app()->getLocale()]) }}">{{ __('journal.author_guidelines') }} →</a></aside>
     <form class="journal-submission-form" method="post" enctype="multipart/form-data" action="{{ route('journal.public.submissions.store',['locale'=>app()->getLocale()]) }}">@csrf
@@ -12,7 +13,7 @@
         <label class="journal-honeypot" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
         <fieldset><legend>01 · {{ __('journal.manuscript_identity') }}</legend><div class="journal-form-grid">
             <div class="journal-fixed-class"><span>{{ __('journal.type') }}</span><strong>{{ __('journal.types.peer_reviewed_research') }}</strong><small>{{ __('journal.research_submission_only') }}</small><input type="hidden" name="type" value="peer_reviewed_research"></div>
-            <label><span>{{ __('journal.primary_language') }} *</span><select name="primary_locale" required>@foreach(['ar'=>'العربية','en'=>'English','fr'=>'Français'] as $code=>$label)<option value="{{ $code }}" @selected(old('primary_locale','ar')===$code)>{{ $label }}</option>@endforeach</select></label>
+            <label><span>{{ __('journal.primary_language') }} *</span><select name="primary_locale" required>@foreach(['ar'=>'العربية','en'=>'English','fr'=>'Français'] as $code=>$label)<option value="{{ $code }}" @selected(old('primary_locale', app()->getLocale())===$code)>{{ $label }}</option>@endforeach</select></label>
             <label class="wide"><span>{{ __('journal.article_title') }} *</span><input name="title" value="{{ old('title') }}" maxlength="500" required></label>
             <label class="wide"><span>{{ __('journal.abstract') }} *</span><textarea name="abstract" rows="7" maxlength="12000" required>{{ old('abstract') }}</textarea></label>
             <label class="wide"><span>{{ __('journal.keywords') }} *</span><input name="keywords" value="{{ old('keywords') }}" maxlength="1200" required><small>{{ __('journal.comma_separated') }}</small></label>

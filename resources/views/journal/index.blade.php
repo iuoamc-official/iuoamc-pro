@@ -23,6 +23,7 @@
         </div>
     </section>
 
+    @include('journal._publication-info')
     <section class="journal-catalog public-container">
         <header class="journal-section-heading">
             <div><span>{{ __('journal.catalog') }}</span><h2>{{ __('journal.latest_publications') }}</h2></div>
